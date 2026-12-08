@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,7 +24,7 @@ const STATUT_LABELS = {
 };
 
 export default function Commandes() {
-  const { isAdmin, user } = useAuth();
+  const { canManage, user } = useAuth();
   const { service, magasin } = useSession();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -34,18 +34,41 @@ export default function Commandes() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('en_cours');
   const [selected, setSelected] = useState(null);
+  const [suggestions, setSuggestions] = useState([]); // articles sous seuil sans commande en cours
+  const [suggestOpen, setSuggestOpen] = useState(true);
+  const [createPrefill, setCreatePrefill] = useState(null); // { type, refs } depuis les conseils
 
   const fetchData = useCallback(async () => {
     if (!service || !magasin) return;
     setLoading(true);
-    const { data } = await supabase
-      .from('commandes')
-      .select('*, commande_lignes(*)')
-      .eq('service_id', service)
-      .eq('magasin_id', magasin)
-      .order('date_creation', { ascending: false });
+    const [{ data }, stockRes] = await Promise.all([
+      supabase
+        .from('commandes')
+        .select('*, commande_lignes(*)')
+        .eq('service_id', service)
+        .eq('magasin_id', magasin)
+        .order('date_creation', { ascending: false }),
+      supabase
+        .from('v_stock_consolide')
+        .select('*')
+        .eq('service_id', service)
+        .eq('magasin_id', magasin),
+    ]);
 
     const commandes = data || [];
+
+    // Commandes conseillées : articles sous leur seuil (critiques) et SANS commande en cours
+    const pending = new Set();
+    commandes.forEach((c) => {
+      if (c.statut !== 'en_cours') return;
+      (c.commande_lignes || []).forEach((l) => {
+        if ((l.qty_recue || 0) < l.qty_commandee) pending.add(`${c.type}:${l.ref}`);
+      });
+    });
+    const sugg = (stockRes.data || [])
+      .filter((i) => i.est_critique && i.actif !== false && !pending.has(`${i.type}:${i.ref}`))
+      .map((i) => ({ type: i.type, ref: i.ref, nom: i.nom, qty: i.qty, seuil: i.seuil }));
+    setSuggestions(sugg);
 
     // Enrichir toutes les lignes avec le nom + prix des articles, en 2 requêtes max
     // (une pour les conso, une pour les câbles) plutôt qu'une par commande.
@@ -91,7 +114,7 @@ export default function Commandes() {
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => { setView('list'); setSelected(null); }, [service, magasin]);
 
-  if (!isAdmin) {
+  if (!canManage) {
     return <Layout brandTitle="Commandes" brandSub="Administration"><Denied /></Layout>;
   }
 
@@ -155,6 +178,46 @@ export default function Commandes() {
             </div>
             <Button onClick={() => setView('create')}>+ Nouvelle commande</Button>
           </div>
+
+          {/* Commandes conseillées : articles sous leur seuil sans commande en cours */}
+          {suggestions.length > 0 && (
+            <div style={{ border: '1.5px solid var(--orange)', background: 'var(--orange-light)', borderRadius: 'var(--radius)', padding: '12px 14px', marginTop: 16 }}>
+              <button onClick={() => setSuggestOpen((o) => !o)} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', padding: 0, textAlign: 'left' }}>
+                <span style={{ fontWeight: 800, fontSize: 15, color: 'var(--orange-dark)', flex: 1 }}>💡 Commandes conseillées ({suggestions.length})</span>
+                <span style={{ fontSize: 12, color: 'var(--orange-dark)', fontWeight: 700 }}>{suggestOpen ? 'Masquer' : 'Afficher'}</span>
+              </button>
+              {suggestOpen && (
+                <div style={{ marginTop: 10 }}>
+                  <div style={{ fontSize: 12, color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>Articles sous leur seuil et sans commande en cours.</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {suggestions.map((s) => (
+                      <div key={`${s.type}-${s.ref}`} style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'white', border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)', padding: '8px 12px' }}>
+                        <Badge color={s.type === 'cable' ? 'blue' : 'orange'}>{s.type === 'cable' ? '🔌 Câble' : '📦 Conso'}</Badge>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.nom || s.ref}</div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600 }}>{s.ref}</div>
+                        </div>
+                        <div className="mono" style={{ fontSize: 12, fontWeight: 800, color: 'var(--red)', whiteSpace: 'nowrap' }}>
+                          {s.qty} / {s.seuil} {s.type === 'cable' ? 'm' : 'u'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                    {['conso', 'cable'].map((t) => {
+                      const refs = suggestions.filter((s) => s.type === t);
+                      if (refs.length === 0) return null;
+                      return (
+                        <Button key={t} onClick={() => { setCreatePrefill({ type: t, refs: refs.map((s) => ({ ref: s.ref, nom: s.nom })) }); setView('create'); }} style={{ padding: '8px 14px', fontSize: 13 }}>
+                          {t === 'cable' ? '🔌' : '📦'} Préparer la commande ({refs.length})
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 6, margin: '16px 0' }}>
             {Object.entries(STATUT_LABELS).map(([id, { label }]) => (
@@ -310,28 +373,56 @@ export default function Commandes() {
   }
 
   if (view === 'create') {
-    return <CreateForm service={service} magasin={magasin} userId={user.id} onCancel={() => setView('list')} onDone={() => { setView('list'); fetchData(); }} toast={toast} />;
+    return <CreateForm service={service} magasin={magasin} userId={user.id} initialType={createPrefill?.type || 'conso'} prefillRefs={createPrefill?.refs || null} onCancel={() => { setCreatePrefill(null); setView('list'); }} onDone={() => { setCreatePrefill(null); setView('list'); fetchData(); }} toast={toast} />;
   }
 
   return null;
 }
 
 function ReceptionForm({ commande, userId, onCancel, onDone, toast }) {
+  const isCable = commande.type === 'cable';
+  const unite = isCable ? 'm' : 'u';
   const [receptions, setReceptions] = useState(
-    (commande.commande_lignes || []).map((l) => ({ ligneId: l.id, ref: l.ref, nom: l.nom, reste: l.qty_commandee - l.qty_recue, qtyAjout: 0 }))
+    (commande.commande_lignes || []).map((l) => ({
+      ligneId: l.id, ref: l.ref, nom: l.nom,
+      reste: l.qty_commandee - l.qty_recue,
+      qtyAjout: 0, refTouret: '', emplacement: '',
+      metrMode: 'direct', mDebut: '', mFin: '', // saisie longueur câble : directe ou par métrage
+    }))
   );
   const [saving, setSaving] = useState(false);
 
-  function setQty(ligneId, val) {
-    setReceptions((r) => r.map((x) => (x.ligneId === ligneId ? { ...x, qtyAjout: Math.max(0, Math.min(x.reste, parseInt(val) || 0)) } : x)));
+  function setField(ligneId, field, val) {
+    setReceptions((r) => r.map((x) => {
+      if (x.ligneId !== ligneId) return x;
+      if (field === 'qtyAjout') return { ...x, qtyAjout: Math.max(0, parseInt(val) || 0) };
+      return { ...x, [field]: val };
+    }));
   }
+
+  // Métrage : met à jour une marque et recalcule la longueur reçue (écart début/fin)
+  function setMetrage(ligneId, field, val) {
+    setReceptions((r) => r.map((x) => {
+      if (x.ligneId !== ligneId) return x;
+      const next = { ...x, [field]: val };
+      const d = next.mDebut, f = next.mFin;
+      next.qtyAjout = (d !== '' && f !== '') ? Math.abs((parseInt(d) || 0) - (parseInt(f) || 0)) : 0;
+      return next;
+    }));
+  }
+
   async function submit() {
     const toReceive = receptions.filter((r) => r.qtyAjout > 0);
     if (!toReceive.length) return toast('Indiquez au moins une quantité reçue', 'error');
+    // Pour un câble, exiger un n° de touret sur chaque ligne reçue
+    if (isCable) {
+      const sansTouret = toReceive.find((r) => !r.refTouret.trim());
+      if (sansTouret) return toast(`Indiquez le n° de touret pour ${sansTouret.nom || sansTouret.ref}`, 'error');
+    }
     setSaving(true);
     const res = await receptionCommande(commande, toReceive, userId);
     setSaving(false);
-    if (res.ok) { toast(res.statut === 'recu_total' ? '✓ Commande entièrement reçue' : '✓ Réception partielle enregistrée', 'success'); onDone(); }
+    if (res.ok) { toast(res.statut === 'recu_total' ? '✓ Commande entièrement reçue' : '✓ Réception enregistrée', 'success'); onDone(); }
     else toast('Erreur lors de la réception', 'error');
   }
 
@@ -340,25 +431,87 @@ function ReceptionForm({ commande, userId, onCancel, onDone, toast }) {
       <div style={{ padding: '16px 20px', paddingBottom: 160 }}>
         <button onClick={onCancel} style={backBtn}>← Détail</button>
         <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.02em', margin: '12px 0 4px' }}>Réceptionner</h1>
-        <p style={{ color: 'var(--ink-3)', fontSize: 14, marginBottom: 16 }}><span className="mono">{commande.numero}</span> — saisissez les quantités reçues.</p>
+        <p style={{ color: 'var(--ink-3)', fontSize: 14, marginBottom: 16 }}>
+          <span className="mono">{commande.numero}</span> — saisissez les quantités reçues{isCable ? ' et les n° de touret' : ''}.
+        </p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
-          {receptions.map((r) => (
-            <div key={r.ligneId} style={card}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 700, fontSize: 14 }}>
-                  {r.nom || <span className="mono">{r.ref}</span>}
+          {receptions.map((r) => {
+            const depasse = r.qtyAjout > r.reste && r.reste >= 0;
+            return (
+              <div key={r.ligneId} style={{ ...card, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>
+                      {r.nom || <span className="mono">{r.ref}</span>}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600, marginTop: 2, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      {r.nom && <span className="mono">{r.ref}</span>}
+                      {r.nom && <span>·</span>}
+                      <span>Reste à recevoir : {r.reste} {unite}</span>
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Reçu ({unite})</div>
+                    {isCable && r.metrMode === 'metrage' ? (
+                      <div style={{ width: 90, padding: '10px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontWeight: 800, textAlign: 'center', background: 'var(--bg)', color: 'var(--ink-3)' }}>{r.qtyAjout}</div>
+                    ) : (
+                      <input type="number" min="0" value={r.qtyAjout} onChange={(e) => setField(r.ligneId, 'qtyAjout', e.target.value)} style={{ width: 90, padding: '10px', border: `1.5px solid ${depasse ? 'var(--amber)' : 'var(--line)'}`, borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 700, textAlign: 'center' }} />
+                    )}
+                  </div>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600, marginTop: 2, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  {r.nom && <span className="mono">{r.ref}</span>}
-                  {r.nom && <span>·</span>}
-                  <span>Reste à recevoir : {r.reste}</span>
-                </div>
+
+                {depasse && (
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--amber-dark, #B45309)', background: 'var(--amber-light, #FEF3C7)', padding: '6px 10px', borderRadius: 'var(--radius-sm)' }}>
+                    ⚠ Au-delà du commandé (+{r.qtyAjout - r.reste} {unite})
+                  </div>
+                )}
+
+                {isCable && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px dashed var(--line)', paddingTop: 10 }}>
+                    {/* Mode de saisie de la longueur */}
+                    <div style={{ display: 'flex', gap: 6, maxWidth: 340 }}>
+                      {[['direct', '📏 Longueur directe'], ['metrage', '🏷️ Par métrage']].map(([id, lbl]) => (
+                        <button key={id} type="button" onClick={() => setField(r.ligneId, 'metrMode', id)} style={{
+                          flex: 1, padding: '6px 8px', fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+                          background: r.metrMode === id ? 'var(--orange)' : 'white',
+                          color: r.metrMode === id ? 'white' : 'var(--ink-3)',
+                          border: `1.5px solid ${r.metrMode === id ? 'var(--orange)' : 'var(--line)'}`,
+                          borderRadius: 'var(--radius-sm)',
+                        }}>{lbl}</button>
+                      ))}
+                    </div>
+
+                    {r.metrMode === 'metrage' && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                        <div>
+                          <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début</div>
+                          <input type="number" value={r.mDebut} onChange={(e) => setMetrage(r.ligneId, 'mDebut', e.target.value)} placeholder="ex: 17850" style={{ width: 110, padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage fin</div>
+                          <input type="number" value={r.mFin} onChange={(e) => setMetrage(r.ligneId, 'mFin', e.target.value)} placeholder="ex: 17550" style={{ width: 110, padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
+                        </div>
+                        <div style={{ padding: '9px 12px', background: 'white', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius-sm)', fontWeight: 800, fontSize: 13, color: 'var(--orange-dark)' }}>
+                          = {(r.mDebut !== '' && r.mFin !== '') ? `${r.qtyAjout} m` : '— m'}
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ flex: '1 1 140px' }}>
+                        <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>N° de touret</div>
+                        <input type="text" value={r.refTouret} onChange={(e) => setField(r.ligneId, 'refTouret', e.target.value)} placeholder="Ex : T-12345" style={{ width: '100%', padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
+                      </div>
+                      <div style={{ flex: '1 1 140px' }}>
+                        <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Emplacement (optionnel)</div>
+                        <input type="text" value={r.emplacement} onChange={(e) => setField(r.ligneId, 'emplacement', e.target.value)} placeholder="Ex : Zone A1" style={{ width: '100%', padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-              {r.reste > 0 ? (
-                <input type="number" min="0" max={r.reste} value={r.qtyAjout} onChange={(e) => setQty(r.ligneId, e.target.value)} style={{ width: 80, padding: '10px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 700, textAlign: 'center' }} />
-              ) : <Badge color="green">✓ Complet</Badge>}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -388,26 +541,40 @@ function ReceptionForm({ commande, userId, onCancel, onDone, toast }) {
   );
 }
 
-function CreateForm({ service, magasin, userId, onCancel, onDone, toast }) {
-  const [type, setType] = useState('conso');
+function CreateForm({ service, magasin, userId, initialType = 'conso', prefillRefs = null, onCancel, onDone, toast }) {
+  const [type, setType] = useState(initialType);
   const [numero, setNumero] = useState('');
   const [available, setAvailable] = useState([]);
   const [lignes, setLignes] = useState([]);
   const [saving, setSaving] = useState(false);
   const [catFilter, setCatFilter] = useState('all'); // 'all' | 'fibre' | 'cuivre' (mode câble uniquement)
   const [search, setSearch] = useState('');
+  const prefillDone = useRef(false);
 
   useEffect(() => { fetchArticlesForScope(service, magasin, type).then(setAvailable); setLignes([]); setCatFilter('all'); setSearch(''); }, [service, magasin, type]);
 
-  function addLigne(ref, nom, prix_ht) { if (lignes.some((l) => l.ref === ref)) return; setLignes((l) => [...l, { ref, nom, prix_ht: prix_ht || 0, qty_commandee: 1 }]); }
-  function setQty(ref, qty) { setLignes((l) => l.map((x) => (x.ref === ref ? { ...x, qty_commandee: Math.max(1, parseInt(qty) || 1) } : x))); }
+  // Pré-remplissage depuis les « commandes conseillées » : ajoute les articles une fois la liste chargée
+  useEffect(() => {
+    if (!prefillRefs || prefillDone.current || available.length === 0) return;
+    const toAdd = prefillRefs
+      .map((r) => available.find((a) => a.ref === r.ref))
+      .filter(Boolean)
+      .map((a) => ({ ref: a.ref, nom: a.nom, prix_ht: a.prix_ht || 0, qty_commandee: '' }));
+    if (toAdd.length) { setLignes(toAdd); prefillDone.current = true; }
+  }, [available, prefillRefs]);
+
+  function addLigne(ref, nom, prix_ht) { if (lignes.some((l) => l.ref === ref)) return; setLignes((l) => [...l, { ref, nom, prix_ht: prix_ht || 0, qty_commandee: '' }]); }
+  function setQty(ref, qty) { setLignes((l) => l.map((x) => (x.ref === ref ? { ...x, qty_commandee: qty === '' ? '' : Math.max(1, parseInt(qty) || 1) } : x))); }
   function removeLigne(ref) { setLignes((l) => l.filter((x) => x.ref !== ref)); }
 
   async function submit() {
     if (!numero.trim()) return toast('Numéro de commande requis', 'error');
     if (!lignes.length) return toast('Ajoutez au moins une ligne', 'error');
+    const sansQty = lignes.find((l) => !l.qty_commandee || parseInt(l.qty_commandee) < 1);
+    if (sansQty) return toast(`Indiquez la quantité pour ${sansQty.nom || sansQty.ref}`, 'error');
     setSaving(true);
-    const res = await createCommande({ numero: numero.trim(), type, service, magasin, lignes, userId });
+    const cleanLignes = lignes.map((l) => ({ ...l, qty_commandee: parseInt(l.qty_commandee) }));
+    const res = await createCommande({ numero: numero.trim(), type, service, magasin, lignes: cleanLignes, userId });
     setSaving(false);
     if (res.ok) { toast(`✓ Commande ${numero} créée`, 'success'); onDone(); }
     else toast('Erreur : ' + res.error, 'error');
@@ -428,7 +595,7 @@ function CreateForm({ service, magasin, userId, onCancel, onDone, toast }) {
     fibre: available.filter((a) => a.categorie === 'fibre' && !lignes.some((l) => l.ref === a.ref)).length,
     cuivre: available.filter((a) => a.categorie === 'cuivre' && !lignes.some((l) => l.ref === a.ref)).length,
   };
-  const totalEstime = lignes.reduce((s, l) => s + l.qty_commandee * (l.prix_ht || 0), 0);
+  const totalEstime = lignes.reduce((s, l) => s + (parseInt(l.qty_commandee) || 0) * (l.prix_ht || 0), 0);
   const canSubmit = numero.trim() && lignes.length > 0 && !saving;
 
   return (
@@ -464,7 +631,7 @@ function CreateForm({ service, magasin, userId, onCancel, onDone, toast }) {
             <div style={fieldLabel}>Lignes ({lignes.length})</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {lignes.map((l) => {
-                const sousTotal = l.qty_commandee * (l.prix_ht || 0);
+                const sousTotal = (parseInt(l.qty_commandee) || 0) * (l.prix_ht || 0);
                 return (
                   <div key={l.ref} style={card}>
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -473,7 +640,7 @@ function CreateForm({ service, magasin, userId, onCancel, onDone, toast }) {
                         {l.ref}{l.prix_ht > 0 && ` · ${fmtPrice(l.prix_ht)}${type === 'cable' ? '/m' : '/u'}`}
                       </div>
                     </div>
-                    <input type="number" min="1" value={l.qty_commandee} onChange={(e) => setQty(l.ref, e.target.value)} style={{ width: 70, padding: '8px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 700, textAlign: 'center' }} />
+                    <input type="number" min="1" placeholder="Qté" value={l.qty_commandee} onChange={(e) => setQty(l.ref, e.target.value)} style={{ width: 70, padding: '8px', border: `1.5px solid ${l.qty_commandee ? 'var(--line)' : 'var(--orange)'}`, borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 700, textAlign: 'center' }} />
                     {sousTotal > 0 && (
                       <span className="mono" style={{ fontSize: 13, fontWeight: 800, color: 'var(--green)', minWidth: 70, textAlign: 'right' }}>
                         {fmtPrice(sousTotal)}
@@ -487,7 +654,7 @@ function CreateForm({ service, magasin, userId, onCancel, onDone, toast }) {
 
             {/* Total estimé */}
             {(() => {
-              const total = lignes.reduce((s, l) => s + l.qty_commandee * (l.prix_ht || 0), 0);
+              const total = lignes.reduce((s, l) => s + (parseInt(l.qty_commandee) || 0) * (l.prix_ht || 0), 0);
               if (total === 0) return null;
               return (
                 <div style={{ marginTop: 10, padding: '12px 16px', background: 'var(--green-light)', border: '1.5px solid #B0E5D0', borderRadius: 'var(--radius)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

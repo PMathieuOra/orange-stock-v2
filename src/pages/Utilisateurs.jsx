@@ -104,7 +104,7 @@ export default function Utilisateurs() {
                 <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.02em' }}>{displayName(detail)}</h1>
                 <div className="mono" style={{ fontSize: 13, color: 'var(--ink-4)', fontWeight: 600, marginTop: 2 }}>{detail.identifiant}</div>
                 <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                  <Badge color={detail.role === 'admin' ? 'gray' : 'blue'}>{detail.role === 'admin' ? '👑 Admin' : '👤 Utilisateur'}</Badge>
+                  <Badge color={detail.role === 'admin' ? 'gray' : detail.role === 'avance' ? 'orange' : 'blue'}>{detail.role === 'admin' ? '👑 Admin' : detail.role === 'avance' ? '⭐ Avancé' : '👤 Utilisateur'}</Badge>
                   <Badge color={detail.actif ? 'green' : 'red'}>{detail.actif ? '✓ Actif' : '○ Inactif'}</Badge>
                   {detail.must_change_pwd && <Badge color="amber">🔑 MDP à changer</Badge>}
                 </div>
@@ -243,6 +243,7 @@ function UserCard({ u, onClick }) {
         <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {displayName(u)}
           {u.role === 'admin' && <Badge color="gray">Admin</Badge>}
+          {u.role === 'avance' && <Badge color="orange">⭐ Avancé</Badge>}
           {!u.actif && <Badge color="red">Inactif</Badge>}
           {u.must_change_pwd && <Badge color="amber">🔑</Badge>}
           {u.equipes && (
@@ -408,9 +409,16 @@ function UserForm({ mode, data, allUsers, availableMagasins = [], availableEquip
         )}
 
         <Field label="Rôle" required>
-          <div style={{ display: 'flex', gap: 8 }}>
-            {[['user', '👤 Utilisateur'], ['admin', '👑 Administrateur']].map(([id, lbl]) => (
-              <button key={id} onClick={() => setRole(id)} style={{ flex: 1, padding: 12, background: role === id ? 'var(--orange-light)' : 'white', color: role === id ? 'var(--orange-dark)' : 'var(--ink)', border: `1.5px solid ${role === id ? 'var(--orange)' : 'var(--line)'}`, borderRadius: 'var(--radius)', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>{lbl}</button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {[
+              ['user', '👤 Utilisateur', 'Sortie et entrée de stock'],
+              ['avance', '⭐ Utilisateur avancé', 'En plus : commandes, articles et inventaire, dans son périmètre'],
+              ['admin', '👑 Administrateur', 'Accès complet (utilisateurs, magasins, tous périmètres)'],
+            ].map(([id, lbl, desc]) => (
+              <button key={id} onClick={() => setRole(id)} style={{ textAlign: 'left', padding: 12, background: role === id ? 'var(--orange-light)' : 'white', color: role === id ? 'var(--orange-dark)' : 'var(--ink)', border: `1.5px solid ${role === id ? 'var(--orange)' : 'var(--line)'}`, borderRadius: 'var(--radius)', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>
+                <div>{lbl}</div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: role === id ? 'var(--orange-dark)' : 'var(--ink-4)', marginTop: 2 }}>{desc}</div>
+              </button>
             ))}
           </div>
         </Field>

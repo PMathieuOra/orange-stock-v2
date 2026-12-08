@@ -115,7 +115,13 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, changePassword, completeLogin, logout, isAdmin: user?.role === 'admin' }}
+      value={{
+        user, loading, login, changePassword, completeLogin, logout,
+        isAdmin: user?.role === 'admin',
+        isAvance: user?.role === 'avance',
+        // canManage : peut gérer commandes/articles/inventaire (admin OU utilisateur avancé)
+        canManage: user?.role === 'admin' || user?.role === 'avance',
+      }}
     >
       {children}
     </AuthContext.Provider>

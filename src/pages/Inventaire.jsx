@@ -19,7 +19,7 @@ import { fmtRelative, fmtDate } from '../lib/helpers';
 
 export default function Inventaire() {
   const navigate = useNavigate();
-  const { user, isAdmin } = useAuth();
+  const { user, canManage } = useAuth();
   const { service, magasin } = useSession();
   const { toast } = useToast();
 
@@ -97,7 +97,7 @@ export default function Inventaire() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [service, magasin, userId]);
 
-  if (!isAdmin) {
+  if (!canManage) {
     return <Layout brandTitle="Inventaire" brandSub="Administration"><Denied /></Layout>;
   }
 

@@ -9,7 +9,7 @@ const NAV_ITEMS = [
   { to: '/entree', label: 'Entrée', icon: 'inbox' },
   { to: '/stock', label: 'Stock', icon: 'box' },
   { to: '/stats', label: 'Stats', icon: 'chart', adminOnly: true },
-  { to: '/admin', label: 'Admin', icon: 'gear', adminOnly: true },
+  { to: '/admin', label: 'Admin', icon: 'gear', manageOnly: true },
 ];
 
 function Icon({ name, size = 22 }) {
@@ -70,7 +70,7 @@ function Icon({ name, size = 22 }) {
 }
 
 export default function Layout({ children, brandTitle = "Stock", brandSub = "Orange", allowMultiService = false }) {
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin, canManage, logout } = useAuth();
   const navigate = useNavigate();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
@@ -83,7 +83,11 @@ export default function Layout({ children, brandTitle = "Stock", brandSub = "Ora
     return () => document.removeEventListener('mousedown', onClick);
   }, []);
 
-  const items = NAV_ITEMS.filter((i) => !i.adminOnly || isAdmin);
+  const items = NAV_ITEMS.filter((i) => {
+    if (i.adminOnly) return isAdmin;       // Stats : admin seulement
+    if (i.manageOnly) return canManage;    // Admin : admin ou utilisateur avancé
+    return true;
+  });
 
   return (
     <div style={{ minHeight: '100vh', paddingBottom: '100px' }}>

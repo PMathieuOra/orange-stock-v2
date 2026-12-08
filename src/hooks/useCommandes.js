@@ -79,7 +79,8 @@ export async function updateCommandeLignes(commandeId, lignes) {
 
 // Réception : met à jour qty_recue, le statut, et logue dans mouvements + incrémente le stock conso
 export async function receptionCommande(commande, receptions, userId) {
-  // receptions = [{ ligneId, ref, qtyAjout }]
+  // receptions = [{ ligneId, ref, qtyAjout, refTouret?, emplacement? }]
+  // (refTouret/emplacement : uniquement pour les commandes de type câble)
   // 1. Mettre à jour chaque ligne
   for (const r of receptions) {
     if (r.qtyAjout <= 0) continue;
@@ -92,19 +93,19 @@ export async function receptionCommande(commande, receptions, userId) {
       .eq('id', r.ligneId);
 
     // 2. Logger le mouvement (entrée)
+    const noteTouret = (commande.type === 'cable' && r.refTouret) ? ` · Touret ${r.refTouret}` : '';
     await supabase.from('mouvements').insert({
       type: 'entree',
       service_id: commande.service_id,
       magasin_id: commande.magasin_id,
       ref: r.ref,
-      nom: `Réception ${commande.numero}`,
+      nom: `Réception ${commande.numero}${noteTouret}`,
       qty: r.qtyAjout,
       user_id: userId,
       commande_numero: commande.numero,
     });
 
-    // 3. Incrémenter le stock (uniquement pour les consommables ;
-    //    pour les câbles, la réception ajoute des tourets → géré séparément)
+    // 3. Incrémenter le stock
     if (commande.type === 'conso') {
       const { data: art } = await supabase
         .from('articles_conso')
@@ -118,6 +119,24 @@ export async function receptionCommande(commande, receptions, userId) {
           .from('articles_conso')
           .update({ qty: art.qty + r.qtyAjout })
           .eq('id', art.id);
+      }
+    } else {
+      // Câble : créer un touret de la longueur reçue, rattaché au type de câble
+      const { data: typeCable } = await supabase
+        .from('types_cable')
+        .select('id')
+        .eq('ref_type', r.ref)
+        .eq('service_id', commande.service_id)
+        .eq('magasin_id', commande.magasin_id)
+        .maybeSingle();
+      if (typeCable) {
+        await supabase.from('tourets').insert({
+          ref_touret: r.refTouret?.trim() || `R${commande.numero}-${Date.now().toString().slice(-5)}`,
+          type_cable_id: typeCable.id,
+          initiale: r.qtyAjout,
+          restante: r.qtyAjout,
+          emplacement: r.emplacement?.trim() || null,
+        });
       }
     }
   }

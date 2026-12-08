@@ -21,7 +21,7 @@ import { fetchMagasins } from '../hooks/useMagasins';
 import PaniersTypesManager from '../components/PaniersTypesManager';
 
 export default function Articles() {
-  const { isAdmin, user: currentUser } = useAuth();
+  const { isAdmin, canManage, user: currentUser } = useAuth();
   const { service: sessionSvc, magasin: sessionMag } = useSession();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -116,7 +116,7 @@ export default function Articles() {
     });
   }, [itemsRaw, search, tab]);
 
-  if (!isAdmin) {
+  if (!canManage) {
     return <Layout brandTitle="Articles" brandSub="Administration"><Denied /></Layout>;
   }
 
@@ -260,6 +260,8 @@ export default function Articles() {
         {scopeModalOpen && (
           <ScopeModal
             current={{ service: activeService, magasin: activeMagasin }}
+            allowedServices={isAdmin ? null : (currentUser?.services || [])}
+            allowedMagasins={isAdmin ? null : (currentUser?.magasins || [])}
             onClose={() => setScopeModalOpen(false)}
             onApply={(svc, mag) => { setActiveService(svc); setActiveMagasin(mag); setScopeModalOpen(false); }}
           />
@@ -292,14 +294,24 @@ export default function Articles() {
 }
 
 // ===== SCOPE MODAL =====
-function ScopeModal({ current, onClose, onApply }) {
+function ScopeModal({ current, onClose, onApply, allowedServices = null, allowedMagasins = null }) {
   const [svc, setSvc] = useState(current.service);
   const [mag, setMag] = useState(current.magasin);
   const [magasins, setMagasins] = useState([]);
 
   useEffect(() => {
-    fetchMagasins().then((r) => setMagasins((r.data || []).filter((m) => m.actif !== false)));
-  }, []);
+    fetchMagasins().then((r) => {
+      let list = (r.data || []).filter((m) => m.actif !== false);
+      // Non-admin : limiter aux magasins autorisés du user
+      if (allowedMagasins) list = list.filter((m) => allowedMagasins.includes(m.id));
+      setMagasins(list);
+    });
+  }, [allowedMagasins]);
+
+  // Services proposés : tous, ou seulement ceux autorisés pour un non-admin
+  const servicesList = allowedServices
+    ? SERVICES_REF.filter((s) => allowedServices.includes(s.id))
+    : SERVICES_REF;
 
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
@@ -310,7 +322,7 @@ function ScopeModal({ current, onClose, onApply }) {
         <div style={{ marginBottom: 16 }}>
           <div style={fieldLabelTransfer}>Service</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {SERVICES_REF.map((s) => (
+            {servicesList.map((s) => (
               <button key={s.id} onClick={() => setSvc(s.id)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: svc === s.id ? 'var(--orange-light)' : 'var(--bg)', border: `1.5px solid ${svc === s.id ? 'var(--orange)' : 'var(--line)'}`, borderRadius: 'var(--radius-sm)', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 700, fontSize: 13, color: svc === s.id ? 'var(--orange-dark)' : 'var(--ink)', textAlign: 'left' }}>
                 <span style={{ fontSize: 16 }}>{s.icon}</span>
                 <span>{s.nom}</span>
@@ -557,27 +569,74 @@ function TouretItem({ touret, suggestions = [], cableInfo = {}, scopeInfo = {}, 
 
 function TouretForm({ typeCableId, suggestions, onCancel, onDone, toast }) {
   const [ref, setRef] = useState('');
+  const [mode, setMode] = useState('direct'); // 'direct' | 'metrage'
   const [initiale, setInitiale] = useState('');
+  const [mDebut, setMDebut] = useState('');
+  const [mFin, setMFin] = useState('');
   const [emplacement, setEmplacement] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // En mode métrage, la longueur = écart entre la marque de début et la marque de fin
+  const metrageLen = (mDebut !== '' && mFin !== '')
+    ? Math.abs((parseInt(mDebut) || 0) - (parseInt(mFin) || 0))
+    : null;
+  const longueur = mode === 'metrage' ? metrageLen : (initiale !== '' ? parseInt(initiale) : null);
+
   async function submit() {
     if (!ref.trim()) return toast('Référence requise', 'error');
-    if (!initiale || parseInt(initiale) <= 0) return toast('Longueur invalide', 'error');
+    if (!longueur || longueur <= 0) return toast('Longueur invalide', 'error');
     setSaving(true);
-    const res = await createTouret({ ref_touret: ref.trim(), type_cable_id: typeCableId, initiale, emplacement });
+    const res = await createTouret({ ref_touret: ref.trim(), type_cable_id: typeCableId, initiale: longueur, emplacement });
     setSaving(false);
-    if (res.ok) { toast(`✓ Touret ${ref} ajouté`); onDone(); }
+    if (res.ok) { toast(`✓ Touret ${ref} ajouté (${longueur} m)`); onDone(); }
     else toast('Erreur : ' + res.error, 'error');
   }
 
+  const modeBtn = (id, label) => (
+    <button key={id} type="button" onClick={() => setMode(id)} style={{
+      flex: 1, padding: '7px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+      background: mode === id ? 'var(--orange)' : 'white',
+      color: mode === id ? 'white' : 'var(--ink-3)',
+      border: `1.5px solid ${mode === id ? 'var(--orange)' : 'var(--line)'}`,
+      borderRadius: 'var(--radius-sm)',
+    }}>{label}</button>
+  );
+
   return (
-    <div style={{ background: 'var(--orange-light)', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius)', padding: 14, marginBottom: 10, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      <input placeholder="Réf. touret (ex: TR-2050)" value={ref} onChange={(e) => setRef(e.target.value)} style={{ flex: 1, minWidth: 140, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
-      <input type="number" min="1" placeholder="Longueur (m)" value={initiale} onChange={(e) => setInitiale(e.target.value)} style={{ width: 130, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
-      <EmplacementInput value={emplacement} onChange={setEmplacement} suggestions={suggestions} placeholder="📍 Emplacement (optionnel)" style={{ flex: 1, minWidth: 180 }} />
-      <Button onClick={submit} disabled={saving} style={{ padding: '10px 14px', fontSize: 13 }}>{saving ? '...' : '+ Ajouter'}</Button>
-      <Button variant="secondary" onClick={onCancel} style={{ padding: '10px 14px', fontSize: 13 }}>Annuler</Button>
+    <div style={{ background: 'var(--orange-light)', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius)', padding: 14, marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <input placeholder="Réf. touret (ex: TR-2050)" value={ref} onChange={(e) => setRef(e.target.value)} style={{ flex: 1, minWidth: 140, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+        <EmplacementInput value={emplacement} onChange={setEmplacement} suggestions={suggestions} placeholder="📍 Emplacement (optionnel)" style={{ flex: 1, minWidth: 180 }} />
+      </div>
+
+      {/* Choix du mode de saisie de la longueur */}
+      <div style={{ display: 'flex', gap: 6, maxWidth: 360 }}>
+        {modeBtn('direct', '📏 Longueur directe')}
+        {modeBtn('metrage', '🏷️ Par métrage')}
+      </div>
+
+      {mode === 'direct' ? (
+        <input type="number" min="1" placeholder="Longueur (m)" value={initiale} onChange={(e) => setInitiale(e.target.value)} style={{ width: 160, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+      ) : (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div>
+            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début</div>
+            <input type="number" placeholder="ex: 17850" value={mDebut} onChange={(e) => setMDebut(e.target.value)} style={{ width: 120, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+          </div>
+          <div>
+            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage fin</div>
+            <input type="number" placeholder="ex: 17550" value={mFin} onChange={(e) => setMFin(e.target.value)} style={{ width: 120, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+          </div>
+          <div style={{ alignSelf: 'flex-end', padding: '10px 14px', background: 'white', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius-sm)', fontWeight: 800, fontSize: 14, color: 'var(--orange-dark)' }}>
+            = {metrageLen !== null ? `${metrageLen} m` : '— m'}
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Button onClick={submit} disabled={saving} style={{ padding: '10px 14px', fontSize: 13 }}>{saving ? '...' : '+ Ajouter'}</Button>
+        <Button variant="secondary" onClick={onCancel} style={{ padding: '10px 14px', fontSize: 13 }}>Annuler</Button>
+      </div>
     </div>
   );
 }

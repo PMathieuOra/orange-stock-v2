@@ -7,21 +7,24 @@ const CARDS = [
   { to: '/admin/commandes', icon: '📋', title: 'Commandes', sub: 'Suivi et réception', color: 'var(--blue)' },
   { to: '/admin/articles', icon: '📦', title: 'Articles', sub: 'Catalogue et tourets', color: 'var(--orange)' },
   { to: '/admin/inventaire', icon: '📋', title: 'Inventaire', sub: 'Contrôles et régul', color: '#D97706' },
-  { to: '/admin/utilisateurs', icon: '👥', title: 'Utilisateurs', sub: 'Comptes, droits et équipes', color: 'var(--purple)' },
-  { to: '/admin/magasins', icon: '🏪', title: 'Magasins', sub: 'Sites de stockage', color: 'var(--green)' },
+  { to: '/admin/utilisateurs', icon: '👥', title: 'Utilisateurs', sub: 'Comptes, droits et équipes', color: 'var(--purple)', adminOnly: true },
+  { to: '/admin/magasins', icon: '🏪', title: 'Magasins', sub: 'Sites de stockage', color: 'var(--green)', adminOnly: true },
 ];
 
 export default function Admin() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, canManage } = useAuth();
   const navigate = useNavigate();
 
-  if (!isAdmin) {
+  if (!canManage) {
     return (
       <Layout brandTitle="Admin" brandSub="Administration">
         <Denied />
       </Layout>
     );
   }
+
+  // L'utilisateur avancé ne voit que Commandes / Articles / Inventaire
+  const cards = CARDS.filter((c) => isAdmin || !c.adminOnly);
 
   return (
     <Layout brandTitle="Admin" brandSub="Administration">
@@ -30,7 +33,7 @@ export default function Admin() {
         <p style={{ color: 'var(--ink-3)', fontSize: 14, marginBottom: 20 }}>Gérez votre application.</p>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 14 }}>
-          {CARDS.map((c) => (
+          {cards.map((c) => (
             <button
               key={c.to}
               onClick={() => navigate(c.to)}
