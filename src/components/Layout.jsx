@@ -1,16 +1,36 @@
 import { useState, useRef, useEffect } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { initials, displayName } from '../lib/helpers';
+import { fetchUnread } from '../hooks/useMessages';
 import SessionSelectors from './SessionSelectors';
 
 const NAV_ITEMS = [
   { to: '/sortie', label: 'Sortie', icon: 'cart' },
   { to: '/entree', label: 'Entrée', icon: 'inbox' },
   { to: '/stock', label: 'Stock', icon: 'box' },
+  { to: '/messages', label: 'Messages', icon: 'message' },
   { to: '/stats', label: 'Stats', icon: 'chart', adminOnly: true },
   { to: '/admin', label: 'Admin', icon: 'gear', manageOnly: true },
 ];
+
+const unreadBadgeStyle = {
+  position: 'absolute',
+  top: -6,
+  right: -8,
+  background: 'var(--red)',
+  color: 'white',
+  borderRadius: '100px',
+  minWidth: 16,
+  height: 16,
+  padding: '0 4px',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  fontSize: 9,
+  fontWeight: 800,
+  lineHeight: 1,
+};
 
 function Icon({ name, size = 22 }) {
   const props = {
@@ -57,6 +77,12 @@ function Icon({ name, size = 22 }) {
           <line x1="6" y1="20" x2="6" y2="16" />
         </svg>
       );
+    case 'message':
+      return (
+        <svg {...props}>
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+      );
     case 'gear':
       return (
         <svg {...props}>
@@ -72,8 +98,20 @@ function Icon({ name, size = 22 }) {
 export default function Layout({ children, brandTitle = "Stock", brandSub = "Orange", allowMultiService = false }) {
   const { user, isAdmin, canManage, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
+  const [unreadMsg, setUnreadMsg] = useState(0);
+
+  // Compteur de messages non lus (tous magasins), rafraîchi régulièrement
+  useEffect(() => {
+    if (!user?.id) return;
+    let alive = true;
+    const refresh = () => fetchUnread(user.id).then((u) => { if (alive) setUnreadMsg(u.total); });
+    refresh();
+    const t = setInterval(refresh, 15000);
+    return () => { alive = false; clearInterval(t); };
+  }, [user?.id, location.pathname]);
 
   useEffect(() => {
     function onClick(e) {
@@ -152,7 +190,12 @@ export default function Layout({ children, brandTitle = "Stock", brandSub = "Ora
                 textDecoration: 'none',
               })}
             >
-              <Icon name={item.icon} size={18} />
+              <span style={{ position: 'relative', display: 'inline-flex' }}>
+                <Icon name={item.icon} size={18} />
+                {item.icon === 'message' && unreadMsg > 0 && (
+                  <span style={unreadBadgeStyle}>{unreadMsg > 9 ? '9+' : unreadMsg}</span>
+                )}
+              </span>
               {item.label}
             </NavLink>
           ))}
@@ -303,7 +346,12 @@ export default function Layout({ children, brandTitle = "Stock", brandSub = "Ora
               textDecoration: 'none',
             })}
           >
-            <Icon name={item.icon} size={22} />
+            <span style={{ position: 'relative', display: 'inline-flex' }}>
+              <Icon name={item.icon} size={22} />
+              {item.icon === 'message' && unreadMsg > 0 && (
+                <span style={unreadBadgeStyle}>{unreadMsg > 9 ? '9+' : unreadMsg}</span>
+              )}
+            </span>
             {item.label}
           </NavLink>
         ))}

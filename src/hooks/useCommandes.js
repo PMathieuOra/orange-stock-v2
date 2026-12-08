@@ -130,12 +130,15 @@ export async function receptionCommande(commande, receptions, userId) {
         .eq('magasin_id', commande.magasin_id)
         .maybeSingle();
       if (typeCable) {
+        const md = (r.metrageDebut !== null && r.metrageDebut !== undefined && r.metrageDebut !== '' && !isNaN(parseInt(r.metrageDebut)))
+          ? parseInt(r.metrageDebut) : null;
         await supabase.from('tourets').insert({
           ref_touret: r.refTouret?.trim() || `R${commande.numero}-${Date.now().toString().slice(-5)}`,
           type_cable_id: typeCable.id,
           initiale: r.qtyAjout,
           restante: r.qtyAjout,
           emplacement: r.emplacement?.trim() || null,
+          metrage_debut: md,
         });
       }
     }

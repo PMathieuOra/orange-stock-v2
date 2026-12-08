@@ -546,6 +546,12 @@ function TouretItem({ touret, suggestions = [], cableInfo = {}, scopeInfo = {}, 
         <div className="mono" style={{ fontWeight: 800, fontSize: 14 }}>{touret.ref_touret}</div>
         <div style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600, marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <span>Initial : {touret.initiale} m</span>
+          {touret.metrage_debut != null && (
+            <>
+              <span>·</span>
+              <span title="Métrage de début de câble">🏷️ Début : {touret.metrage_debut}</span>
+            </>
+          )}
           {touret.emplacement && (
             <>
               <span>·</span>
@@ -573,6 +579,7 @@ function TouretForm({ typeCableId, suggestions, onCancel, onDone, toast }) {
   const [initiale, setInitiale] = useState('');
   const [mDebut, setMDebut] = useState('');
   const [mFin, setMFin] = useState('');
+  const [repereDebut, setRepereDebut] = useState(''); // métrage début saisi en mode direct
   const [emplacement, setEmplacement] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -581,12 +588,17 @@ function TouretForm({ typeCableId, suggestions, onCancel, onDone, toast }) {
     ? Math.abs((parseInt(mDebut) || 0) - (parseInt(mFin) || 0))
     : null;
   const longueur = mode === 'metrage' ? metrageLen : (initiale !== '' ? parseInt(initiale) : null);
+  // Métrage de début de câble à mémoriser : la marque de début en mode métrage,
+  // sinon le repère éventuellement saisi en mode direct.
+  const metrageDebut = mode === 'metrage'
+    ? (mDebut !== '' ? parseInt(mDebut) : null)
+    : (repereDebut !== '' ? parseInt(repereDebut) : null);
 
   async function submit() {
     if (!ref.trim()) return toast('Référence requise', 'error');
     if (!longueur || longueur <= 0) return toast('Longueur invalide', 'error');
     setSaving(true);
-    const res = await createTouret({ ref_touret: ref.trim(), type_cable_id: typeCableId, initiale: longueur, emplacement });
+    const res = await createTouret({ ref_touret: ref.trim(), type_cable_id: typeCableId, initiale: longueur, emplacement, metrage_debut: metrageDebut });
     setSaving(false);
     if (res.ok) { toast(`✓ Touret ${ref} ajouté (${longueur} m)`); onDone(); }
     else toast('Erreur : ' + res.error, 'error');
@@ -616,20 +628,32 @@ function TouretForm({ typeCableId, suggestions, onCancel, onDone, toast }) {
       </div>
 
       {mode === 'direct' ? (
-        <input type="number" min="1" placeholder="Longueur (m)" value={initiale} onChange={(e) => setInitiale(e.target.value)} style={{ width: 160, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div>
+            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Longueur</div>
+            <input type="number" min="1" placeholder="Longueur (m)" value={initiale} onChange={(e) => setInitiale(e.target.value)} style={{ width: 160, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+          </div>
+          <div>
+            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début <span style={{ textTransform: 'none', color: 'var(--ink-4)', fontWeight: 600 }}>(repère, optionnel)</span></div>
+            <input type="number" placeholder="ex: 17850" value={repereDebut} onChange={(e) => setRepereDebut(e.target.value)} style={{ width: 140, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+          </div>
+        </div>
       ) : (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <div>
-            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début</div>
-            <input type="number" placeholder="ex: 17850" value={mDebut} onChange={(e) => setMDebut(e.target.value)} style={{ width: 120, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+        <div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div>
+              <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début</div>
+              <input type="number" placeholder="ex: 17850" value={mDebut} onChange={(e) => setMDebut(e.target.value)} style={{ width: 120, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+            </div>
+            <div>
+              <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage fin</div>
+              <input type="number" placeholder="ex: 17550" value={mFin} onChange={(e) => setMFin(e.target.value)} style={{ width: 120, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
+            </div>
+            <div style={{ padding: '10px 14px', background: 'white', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius-sm)', fontWeight: 800, fontSize: 14, color: 'var(--orange-dark)' }}>
+              = {metrageLen !== null ? `${metrageLen} m` : '— m'}
+            </div>
           </div>
-          <div>
-            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage fin</div>
-            <input type="number" placeholder="ex: 17550" value={mFin} onChange={(e) => setMFin(e.target.value)} style={{ width: 120, padding: 10, border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600 }} />
-          </div>
-          <div style={{ alignSelf: 'flex-end', padding: '10px 14px', background: 'white', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius-sm)', fontWeight: 800, fontSize: 14, color: 'var(--orange-dark)' }}>
-            = {metrageLen !== null ? `${metrageLen} m` : '— m'}
-          </div>
+          <div style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600, marginTop: 6 }}>Le métrage de début ({mDebut || '—'}) est conservé pour recalculer la longueur plus tard.</div>
         </div>
       )}
 

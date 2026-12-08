@@ -66,8 +66,10 @@ export default function Commandes() {
       });
     });
     const sugg = (stockRes.data || [])
-      .filter((i) => i.est_critique && i.actif !== false && !pending.has(`${i.type}:${i.ref}`))
-      .map((i) => ({ type: i.type, ref: i.ref, nom: i.nom, qty: i.qty, seuil: i.seuil }));
+      // On exclut les câbles non commandables (sans EAN/ref_type) : ils ne peuvent pas
+      // être ajoutés à une commande, donc les suggérer n'aurait aucun effet.
+      .filter((i) => i.est_critique && i.actif !== false && !(i.type === 'cable' && !i.ref) && !pending.has(`${i.type}:${i.ref}`))
+      .map((i) => ({ type: i.type, ref: i.ref, nom: i.nom, qty: i.qty, seuil: i.seuil, prix_ht: i.prix_ht || 0 }));
     setSuggestions(sugg);
 
     // Enrichir toutes les lignes avec le nom + prix des articles, en 2 requêtes max
@@ -208,7 +210,7 @@ export default function Commandes() {
                       const refs = suggestions.filter((s) => s.type === t);
                       if (refs.length === 0) return null;
                       return (
-                        <Button key={t} onClick={() => { setCreatePrefill({ type: t, refs: refs.map((s) => ({ ref: s.ref, nom: s.nom })) }); setView('create'); }} style={{ padding: '8px 14px', fontSize: 13 }}>
+                        <Button key={t} onClick={() => { setCreatePrefill({ type: t, refs: refs.map((s) => ({ ref: s.ref, nom: s.nom, prix_ht: s.prix_ht })) }); setView('create'); }} style={{ padding: '8px 14px', fontSize: 13 }}>
                           {t === 'cable' ? '🔌' : '📦'} Préparer la commande ({refs.length})
                         </Button>
                       );
@@ -387,7 +389,7 @@ function ReceptionForm({ commande, userId, onCancel, onDone, toast }) {
       ligneId: l.id, ref: l.ref, nom: l.nom,
       reste: l.qty_commandee - l.qty_recue,
       qtyAjout: 0, refTouret: '', emplacement: '',
-      metrMode: 'direct', mDebut: '', mFin: '', // saisie longueur câble : directe ou par métrage
+      metrMode: 'direct', mDebut: '', mFin: '', repereDebut: '', // saisie longueur câble : directe ou par métrage
     }))
   );
   const [saving, setSaving] = useState(false);
@@ -420,7 +422,15 @@ function ReceptionForm({ commande, userId, onCancel, onDone, toast }) {
       if (sansTouret) return toast(`Indiquez le n° de touret pour ${sansTouret.nom || sansTouret.ref}`, 'error');
     }
     setSaving(true);
-    const res = await receptionCommande(commande, toReceive, userId);
+    // Métrage de début de câble à conserver : la marque de début en mode métrage,
+    // sinon le repère éventuellement saisi en mode direct.
+    const payload = toReceive.map((r) => ({
+      ...r,
+      metrageDebut: r.metrMode === 'metrage'
+        ? (r.mDebut !== '' ? parseInt(r.mDebut) : null)
+        : (r.repereDebut !== '' ? parseInt(r.repereDebut) : null),
+    }));
+    const res = await receptionCommande(commande, payload, userId);
     setSaving(false);
     if (res.ok) { toast(res.statut === 'recu_total' ? '✓ Commande entièrement reçue' : '✓ Réception enregistrée', 'success'); onDone(); }
     else toast('Erreur lors de la réception', 'error');
@@ -481,19 +491,27 @@ function ReceptionForm({ commande, userId, onCancel, onDone, toast }) {
                       ))}
                     </div>
 
-                    {r.metrMode === 'metrage' && (
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                        <div>
-                          <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début</div>
-                          <input type="number" value={r.mDebut} onChange={(e) => setMetrage(r.ligneId, 'mDebut', e.target.value)} placeholder="ex: 17850" style={{ width: 110, padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
+                    {r.metrMode === 'metrage' ? (
+                      <div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                          <div>
+                            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début</div>
+                            <input type="number" value={r.mDebut} onChange={(e) => setMetrage(r.ligneId, 'mDebut', e.target.value)} placeholder="ex: 17850" style={{ width: 110, padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage fin</div>
+                            <input type="number" value={r.mFin} onChange={(e) => setMetrage(r.ligneId, 'mFin', e.target.value)} placeholder="ex: 17550" style={{ width: 110, padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
+                          </div>
+                          <div style={{ padding: '9px 12px', background: 'white', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius-sm)', fontWeight: 800, fontSize: 13, color: 'var(--orange-dark)' }}>
+                            = {(r.mDebut !== '' && r.mFin !== '') ? `${r.qtyAjout} m` : '— m'}
+                          </div>
                         </div>
-                        <div>
-                          <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage fin</div>
-                          <input type="number" value={r.mFin} onChange={(e) => setMetrage(r.ligneId, 'mFin', e.target.value)} placeholder="ex: 17550" style={{ width: 110, padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
-                        </div>
-                        <div style={{ padding: '9px 12px', background: 'white', border: '1.5px solid var(--orange)', borderRadius: 'var(--radius-sm)', fontWeight: 800, fontSize: 13, color: 'var(--orange-dark)' }}>
-                          = {(r.mDebut !== '' && r.mFin !== '') ? `${r.qtyAjout} m` : '— m'}
-                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600, marginTop: 6 }}>Le métrage de début ({r.mDebut || '—'}) est conservé sur le touret.</div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div style={{ fontSize: 10, color: 'var(--ink-4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>Métrage début <span style={{ textTransform: 'none', color: 'var(--ink-4)', fontWeight: 600 }}>(repère, optionnel)</span></div>
+                        <input type="number" value={r.repereDebut} onChange={(e) => setField(r.ligneId, 'repereDebut', e.target.value)} placeholder="ex: 17850" style={{ width: 140, padding: '9px 12px', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13 }} />
                       </div>
                     )}
 
@@ -556,10 +574,15 @@ function CreateForm({ service, magasin, userId, initialType = 'conso', prefillRe
   // Pré-remplissage depuis les « commandes conseillées » : ajoute les articles une fois la liste chargée
   useEffect(() => {
     if (!prefillRefs || prefillDone.current || available.length === 0) return;
+    // On construit les lignes à partir des réfs conseillées (qui portent déjà nom + prix),
+    // en complétant depuis la liste chargée quand elle les contient. Ainsi le pré-remplissage
+    // n'échoue plus silencieusement si une réf n'est pas (encore) dans `available`.
     const toAdd = prefillRefs
-      .map((r) => available.find((a) => a.ref === r.ref))
-      .filter(Boolean)
-      .map((a) => ({ ref: a.ref, nom: a.nom, prix_ht: a.prix_ht || 0, qty_commandee: '' }));
+      .filter((r) => r.ref != null && r.ref !== '')
+      .map((r) => {
+        const a = available.find((x) => x.ref === r.ref);
+        return { ref: r.ref, nom: a?.nom ?? r.nom ?? r.ref, prix_ht: a?.prix_ht ?? r.prix_ht ?? 0, qty_commandee: '' };
+      });
     if (toAdd.length) { setLignes(toAdd); prefillDone.current = true; }
   }, [available, prefillRefs]);
 

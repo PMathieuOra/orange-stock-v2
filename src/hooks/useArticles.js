@@ -144,9 +144,11 @@ export async function fetchTouretsForCable(typeCableId) {
   return { ok: !error, data: data || [], error: error?.message };
 }
 
-export async function createTouret({ ref_touret, type_cable_id, initiale, emplacement }) {
+export async function createTouret({ ref_touret, type_cable_id, initiale, emplacement, metrage_debut }) {
   const init = parseInt(initiale);
   if (!init || init <= 0) return { ok: false, error: 'Longueur invalide' };
+  const md = (metrage_debut !== null && metrage_debut !== undefined && metrage_debut !== '' && !isNaN(parseInt(metrage_debut)))
+    ? parseInt(metrage_debut) : null;
   const { data, error } = await supabase
     .from('tourets')
     .insert({
@@ -155,6 +157,7 @@ export async function createTouret({ ref_touret, type_cable_id, initiale, emplac
       initiale: init,
       restante: init,
       emplacement: emplacement?.trim() || null,
+      metrage_debut: md,
     })
     .select()
     .single();

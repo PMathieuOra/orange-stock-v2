@@ -15,6 +15,7 @@ import Articles from './pages/Articles';
 import Utilisateurs from './pages/Utilisateurs';
 import Magasins from './pages/Magasins';
 import Inventaire from './pages/Inventaire';
+import Messages from './pages/Messages';
 import Profil from './pages/Profil';
 
 // Route protégée : redirige vers /login si pas connecté
@@ -35,6 +36,7 @@ function AppRoutes() {
       <Route path="/sortie" element={<Protected><Sortie /></Protected>} />
       <Route path="/entree" element={<Protected><Entree /></Protected>} />
       <Route path="/stock" element={<Protected><Stock /></Protected>} />
+      <Route path="/messages" element={<Protected><Messages /></Protected>} />
       <Route path="/stats" element={<Protected><Stats /></Protected>} />
       <Route path="/admin" element={<Protected><Admin /></Protected>} />
       <Route path="/admin/commandes" element={<Protected><Commandes /></Protected>} />
