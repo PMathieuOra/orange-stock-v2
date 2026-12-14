@@ -13,6 +13,7 @@ import {
   fetchArticlesForScope,
   createCommande,
   receptionCommande,
+  cloturerCommande,
   archiveCommande,
   deleteCommande,
 } from '../hooks/useCommandes';
@@ -25,6 +26,7 @@ const refLabel = (ref) => (ref && UUID_RE.test(String(ref)) ? '' : (ref || ''));
 const STATUT_LABELS = {
   en_cours: { label: 'En cours', color: 'amber' },
   recu_total: { label: 'Reçue', color: 'green' },
+  cloturee: { label: 'Clôturée', color: 'blue' },
   archivee: { label: 'Archivée', color: 'gray' },
 };
 
@@ -141,6 +143,7 @@ export default function Commandes() {
   const counts = {
     en_cours: rows.filter((c) => c.statut === 'en_cours').length,
     recu_total: rows.filter((c) => c.statut === 'recu_total').length,
+    cloturee: rows.filter((c) => c.statut === 'cloturee').length,
     archivee: rows.filter((c) => c.statut === 'archivee').length,
   };
 
@@ -245,7 +248,7 @@ export default function Commandes() {
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: 6, margin: '16px 0' }}>
+          <div style={{ display: 'flex', gap: 6, margin: '16px 0', flexWrap: 'wrap' }}>
             {Object.entries(STATUT_LABELS).map(([id, { label }]) => (
               <button key={id} onClick={() => setTab(id)} style={{ background: tab === id ? 'var(--ink)' : 'white', color: tab === id ? 'white' : 'var(--ink-3)', border: '1.5px solid ' + (tab === id ? 'var(--ink)' : 'var(--line)'), borderRadius: '100px', padding: '8px 14px', fontWeight: 700, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>{label} ({counts[id]})</button>
             ))}
@@ -337,7 +340,24 @@ export default function Commandes() {
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {selected.statut === 'en_cours' && <Button onClick={() => setView('reception')}>📥 Réceptionner</Button>}
-              {selected.statut === 'recu_total' && <Button variant="secondary" onClick={async () => { await archiveCommande(selected.id); toast('✓ Commande archivée', 'success'); setView('list'); fetchData(); }}>Archiver</Button>}
+              {selected.statut === 'en_cours' && (
+                <Button
+                  variant="secondary"
+                  onClick={async () => {
+                    const reste = totalCmd - totalRecu;
+                    if (!confirm(reste > 0
+                      ? `Clôturer la commande ${selected.numero} ? Il reste ${reste} unité${reste > 1 ? 's' : ''} non reçue${reste > 1 ? 's' : ''} — elles seront abandonnées.`
+                      : `Clôturer la commande ${selected.numero} ?`)) return;
+                    const res = await cloturerCommande(selected.id);
+                    if (!res.ok) return toast('Erreur : ' + res.error, 'error');
+                    toast('✓ Commande clôturée', 'success');
+                    setView('list'); fetchData();
+                  }}
+                >
+                  🔒 Clôturer
+                </Button>
+              )}
+              {(selected.statut === 'recu_total' || selected.statut === 'cloturee') && <Button variant="secondary" onClick={async () => { await archiveCommande(selected.id); toast('✓ Commande archivée', 'success'); setView('list'); fetchData(); }}>Archiver</Button>}
               <Button variant="danger" onClick={async () => { if (!confirm(`Supprimer la commande ${selected.numero} ?`)) return; await deleteCommande(selected.id); toast('🗑️ Commande supprimée'); setView('list'); fetchData(); }}>Supprimer</Button>
             </div>
           </div>

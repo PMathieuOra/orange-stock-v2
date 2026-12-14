@@ -185,6 +185,16 @@ export async function receptionCommande(commande, receptions, userId) {
   return { ok: true, statut: newStatut };
 }
 
+// Clôture une commande même si tout n'a pas été reçu (reliquat abandonné).
+// Les quantités déjà reçues restent comptabilisées (stock déjà incrémenté).
+export async function cloturerCommande(commandeId) {
+  const { error } = await supabase
+    .from('commandes')
+    .update({ statut: 'cloturee', date_reception: new Date().toISOString().slice(0, 10) })
+    .eq('id', commandeId);
+  return { ok: !error, error: error?.message };
+}
+
 // Archive une commande
 export async function archiveCommande(commandeId) {
   const { error } = await supabase

@@ -2,14 +2,14 @@ import { useState, useRef, useEffect } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { initials, displayName } from '../lib/helpers';
-import { fetchUnread } from '../hooks/useMessages';
+import { fetchAdminUnread } from '../hooks/useMessages';
 import SessionSelectors from './SessionSelectors';
+import ChatBubble from './ChatBubble';
 
 const NAV_ITEMS = [
   { to: '/sortie', label: 'Sortie', icon: 'cart' },
   { to: '/entree', label: 'Entrée', icon: 'inbox' },
   { to: '/stock', label: 'Stock', icon: 'box' },
-  { to: '/messages', label: 'Messages', icon: 'message' },
   { to: '/stats', label: 'Stats', icon: 'chart', adminOnly: true },
   { to: '/admin', label: 'Admin', icon: 'gear', manageOnly: true },
 ];
@@ -103,15 +103,15 @@ export default function Layout({ children, brandTitle = "Stock", brandSub = "Ora
   const userMenuRef = useRef(null);
   const [unreadMsg, setUnreadMsg] = useState(0);
 
-  // Compteur de messages non lus (tous magasins), rafraîchi régulièrement
+  // Compteur de réclamations non lues (admins seulement), sur les magasins gérés
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || !isAdmin) { setUnreadMsg(0); return; }
     let alive = true;
-    const refresh = () => fetchUnread(user.id).then((u) => { if (alive) setUnreadMsg(u.total); });
+    const refresh = () => fetchAdminUnread(user.magasins || []).then((n) => { if (alive) setUnreadMsg(n); });
     refresh();
     const t = setInterval(refresh, 15000);
     return () => { alive = false; clearInterval(t); };
-  }, [user?.id, location.pathname]);
+  }, [user?.id, isAdmin, user?.magasins, location.pathname]);
 
   useEffect(() => {
     function onClick(e) {
@@ -192,7 +192,7 @@ export default function Layout({ children, brandTitle = "Stock", brandSub = "Ora
             >
               <span style={{ position: 'relative', display: 'inline-flex' }}>
                 <Icon name={item.icon} size={18} />
-                {item.icon === 'message' && unreadMsg > 0 && (
+                {item.icon === 'gear' && unreadMsg > 0 && (
                   <span style={unreadBadgeStyle}>{unreadMsg > 9 ? '9+' : unreadMsg}</span>
                 )}
               </span>
@@ -348,7 +348,7 @@ export default function Layout({ children, brandTitle = "Stock", brandSub = "Ora
           >
             <span style={{ position: 'relative', display: 'inline-flex' }}>
               <Icon name={item.icon} size={22} />
-              {item.icon === 'message' && unreadMsg > 0 && (
+              {item.icon === 'gear' && unreadMsg > 0 && (
                 <span style={unreadBadgeStyle}>{unreadMsg > 9 ? '9+' : unreadMsg}</span>
               )}
             </span>
@@ -356,6 +356,9 @@ export default function Layout({ children, brandTitle = "Stock", brandSub = "Ora
           </NavLink>
         ))}
       </nav>
+
+      {/* Bulle de messagerie (utilisateurs non-admin) */}
+      <ChatBubble />
 
       {/* Responsive CSS */}
       <style>{`
