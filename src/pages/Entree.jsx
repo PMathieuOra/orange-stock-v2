@@ -4,7 +4,7 @@ import { useStock } from '../hooks/useStock';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useSession } from '../contexts/SessionContext';
-import { PageLoader, Empty, Badge, Button } from '../components/ui';
+import { PageLoader, Empty, Badge, Button, TruncatedName, PhotoPreview } from '../components/ui';
 import { validateEntree } from '../hooks/useEntree';
 
 export default function Entree() {
@@ -136,11 +136,25 @@ export default function Entree() {
                   }}
                 >
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>{it.nom}</div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600, display: 'flex', gap: 8, alignItems: 'center', marginTop: 2, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
+                      <span style={{ background: '#FFF5EB', color: '#FF7900', fontSize: 9, fontWeight: 800, padding: '2px 6px', borderRadius: 4, letterSpacing: '0.05em' }}>CONSO</span>
+                      <TruncatedName style={{ fontWeight: 700, fontSize: 14 }}>{it.nom}</TruncatedName>
+                      {it.photo_url && (
+                        <PhotoPreview
+                          photoUrl={it.photo_url}
+                          alt={it.nom}
+                          trigger={<span style={{ fontSize: 15, lineHeight: 1 }} title="Voir la photo">📷</span>}
+                        />
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span className="mono">{it.ref}</span>
                       <span>·</span>
-                      <span>Stock actuel : {it.qty} u.</span>
+                      <span>{it.qty} u. en stock</span>
+                      {it.emplacement && (
+                        <span style={{ color: 'var(--orange)', fontWeight: 700 }}>· 📍 {it.emplacement}</span>
+                      )}
+                      {it.est_critique && <Badge color="red">⚠ Critique</Badge>}
                       {inCart && <Badge color="green">📥 +{inCart.qty} à rentrer</Badge>}
                     </div>
                   </div>

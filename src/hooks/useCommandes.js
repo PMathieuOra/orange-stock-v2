@@ -1,5 +1,8 @@
 import { supabase } from '../lib/supabase';
 
+// Détecte un id interne (uuid) utilisé comme référence de câble sans EAN
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Génère le prochain numéro de commande via la fonction SQL
 export async function genNumeroCommande() {
   const { data, error } = await supabase.rpc('generer_numero_commande');
@@ -16,13 +19,19 @@ export async function fetchArticlesForScope(service, magasin, type) {
   if (type === 'cable') {
     const { data } = await supabase
       .from('types_cable')
-      .select('ref_type, nom, categorie, prix_ht')
+      .select('id, ref_type, nom, categorie, prix_ht')
       .eq('service_id', service)
       .eq('magasin_id', magasin)
       .eq('actif', true)
-      .not('ref_type', 'is', null)  // exclure les câbles sans EAN (pas commandables)
       .order('nom');
-    return (data || []).map((c) => ({ ref: c.ref_type, nom: c.nom, prix_ht: c.prix_ht || 0, categorie: c.categorie }));
+    // Clé de commande : EAN si présent, sinon l'id interne du type (câbles suivis au touret).
+    return (data || []).map((c) => ({
+      ref: c.ref_type || c.id,
+      refDisplay: c.ref_type || null,
+      nom: c.nom,
+      prix_ht: c.prix_ht || 0,
+      categorie: c.categorie,
+    }));
   }
   const { data } = await supabase
     .from('articles_conso')
@@ -121,14 +130,28 @@ export async function receptionCommande(commande, receptions, userId) {
           .eq('id', art.id);
       }
     } else {
-      // Câble : créer un touret de la longueur reçue, rattaché au type de câble
-      const { data: typeCable } = await supabase
+      // Câble : créer un touret de la longueur reçue, rattaché au type de câble.
+      // La ligne peut référencer le type par son EAN (ref_type) OU par son id interne
+      // (câbles sans EAN). On résout les deux cas.
+      let typeCable = null;
+      const byRefType = await supabase
         .from('types_cable')
         .select('id')
         .eq('ref_type', r.ref)
         .eq('service_id', commande.service_id)
         .eq('magasin_id', commande.magasin_id)
         .maybeSingle();
+      typeCable = byRefType.data;
+      if (!typeCable && UUID_RE.test(String(r.ref))) {
+        const byId = await supabase
+          .from('types_cable')
+          .select('id')
+          .eq('id', r.ref)
+          .eq('service_id', commande.service_id)
+          .eq('magasin_id', commande.magasin_id)
+          .maybeSingle();
+        typeCable = byId.data;
+      }
       if (typeCable) {
         const md = (r.metrageDebut !== null && r.metrageDebut !== undefined && r.metrageDebut !== '' && !isNaN(parseInt(r.metrageDebut)))
           ? parseInt(r.metrageDebut) : null;

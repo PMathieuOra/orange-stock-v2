@@ -17,6 +17,11 @@ import {
   deleteCommande,
 } from '../hooks/useCommandes';
 
+// Un câble sans EAN est commandé via son id interne (uuid). On masque alors
+// cette valeur technique à l'affichage (on garde le nom comme libellé principal).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const refLabel = (ref) => (ref && UUID_RE.test(String(ref)) ? '' : (ref || ''));
+
 const STATUT_LABELS = {
   en_cours: { label: 'En cours', color: 'amber' },
   recu_total: { label: 'Reçue', color: 'green' },
@@ -66,10 +71,16 @@ export default function Commandes() {
       });
     });
     const sugg = (stockRes.data || [])
-      // On exclut les câbles non commandables (sans EAN/ref_type) : ils ne peuvent pas
-      // être ajoutés à une commande, donc les suggérer n'aurait aucun effet.
-      .filter((i) => i.est_critique && i.actif !== false && !(i.type === 'cable' && !i.ref) && !pending.has(`${i.type}:${i.ref}`))
-      .map((i) => ({ type: i.type, ref: i.ref, nom: i.nom, qty: i.qty, seuil: i.seuil, prix_ht: i.prix_ht || 0 }));
+      .filter((i) => i.est_critique && i.actif !== false)
+      // Clé de commande : pour un câble on prend l'EAN s'il existe, sinon l'id interne
+      // (permet de commander les câbles suivis au touret, qui n'ont pas d'EAN).
+      .map((i) => ({
+        type: i.type,
+        ref: i.type === 'cable' ? (i.ref || i.id) : i.ref,
+        refDisplay: i.type === 'cable' ? (i.ref || null) : i.ref,
+        nom: i.nom, qty: i.qty, seuil: i.seuil, prix_ht: i.prix_ht || 0,
+      }))
+      .filter((s) => !pending.has(`${s.type}:${s.ref}`));
     setSuggestions(sugg);
 
     // Enrichir toutes les lignes avec le nom + prix des articles, en 2 requêtes max
@@ -88,16 +99,22 @@ export default function Commandes() {
         ? supabase.from('articles_conso').select('ref, nom, prix_ht')
             .in('ref', [...consoRefs]).eq('service_id', service).eq('magasin_id', magasin)
         : Promise.resolve({ data: [] }),
+      // On récupère tous les types de câble du périmètre et on les indexe par id ET par
+      // EAN : une ligne peut être référencée par l'un ou l'autre (anciennes commandes = EAN).
       cableRefs.size > 0
-        ? supabase.from('types_cable').select('ref_type, nom, categorie, prix_ht')
-            .in('ref_type', [...cableRefs]).eq('service_id', service).eq('magasin_id', magasin)
+        ? supabase.from('types_cable').select('id, ref_type, nom, categorie, prix_ht')
+            .eq('service_id', service).eq('magasin_id', magasin)
         : Promise.resolve({ data: [] }),
     ]);
 
     const consoByRef = {};
     (consoArts.data || []).forEach((a) => { consoByRef[a.ref] = { nom: a.nom, prix_ht: a.prix_ht || 0 }; });
     const cableByRef = {};
-    (cableArts.data || []).forEach((a) => { cableByRef[a.ref_type] = { nom: a.nom, prix_ht: a.prix_ht || 0, categorie: a.categorie }; });
+    (cableArts.data || []).forEach((a) => {
+      const info = { nom: a.nom, prix_ht: a.prix_ht || 0, categorie: a.categorie };
+      if (a.ref_type) cableByRef[a.ref_type] = info;
+      cableByRef[a.id] = info;
+    });
 
     commandes.forEach((c) => {
       const map = c.type === 'cable' ? cableByRef : consoByRef;
@@ -137,23 +154,30 @@ export default function Commandes() {
     // Récupérer les prix des articles pour calculer le coût
     if (data && data.commande_lignes && data.commande_lignes.length) {
       const refs = data.commande_lignes.map((l) => l.ref);
-      const table = data.type === 'cable' ? 'types_cable' : 'articles_conso';
-      const refCol = data.type === 'cable' ? 'ref_type' : 'ref';
-      const { data: articles } = await supabase
-        .from(table)
-        .select(data.type === 'cable' ? `${refCol}, nom, categorie, prix_ht` : `${refCol}, nom, prix_ht`)
-        .in(refCol, refs)
-        .eq('service_id', data.service_id)
-        .eq('magasin_id', data.magasin_id);
-
       const infoByRef = {};
-      (articles || []).forEach((a) => {
-        infoByRef[a[refCol]] = {
-          nom: a.nom,
-          prix_ht: a.prix_ht || 0,
-          categorie: a.categorie,
-        };
-      });
+      if (data.type === 'cable') {
+        // Câbles : indexés par id ET par EAN (une ligne peut utiliser l'un ou l'autre)
+        const { data: articles } = await supabase
+          .from('types_cable')
+          .select('id, ref_type, nom, categorie, prix_ht')
+          .eq('service_id', data.service_id)
+          .eq('magasin_id', data.magasin_id);
+        (articles || []).forEach((a) => {
+          const info = { nom: a.nom, prix_ht: a.prix_ht || 0, categorie: a.categorie };
+          if (a.ref_type) infoByRef[a.ref_type] = info;
+          infoByRef[a.id] = info;
+        });
+      } else {
+        const { data: articles } = await supabase
+          .from('articles_conso')
+          .select('ref, nom, prix_ht')
+          .in('ref', refs)
+          .eq('service_id', data.service_id)
+          .eq('magasin_id', data.magasin_id);
+        (articles || []).forEach((a) => {
+          infoByRef[a.ref] = { nom: a.nom, prix_ht: a.prix_ht || 0, categorie: null };
+        });
+      }
       data.commande_lignes = data.commande_lignes.map((l) => ({
         ...l,
         nom: infoByRef[l.ref]?.nom || null,
@@ -196,8 +220,8 @@ export default function Commandes() {
                       <div key={`${s.type}-${s.ref}`} style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'white', border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)', padding: '8px 12px' }}>
                         <Badge color={s.type === 'cable' ? 'blue' : 'orange'}>{s.type === 'cable' ? '🔌 Câble' : '📦 Conso'}</Badge>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.nom || s.ref}</div>
-                          <div className="mono" style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600 }}>{s.ref}</div>
+                          <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.nom || refLabel(s.refDisplay)}</div>
+                          {refLabel(s.refDisplay) && <div className="mono" style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600 }}>{s.refDisplay}</div>}
                         </div>
                         <div className="mono" style={{ fontSize: 12, fontWeight: 800, color: 'var(--red)', whiteSpace: 'nowrap' }}>
                           {s.qty} / {s.seuil} {s.type === 'cable' ? 'm' : 'u'}
@@ -210,7 +234,7 @@ export default function Commandes() {
                       const refs = suggestions.filter((s) => s.type === t);
                       if (refs.length === 0) return null;
                       return (
-                        <Button key={t} onClick={() => { setCreatePrefill({ type: t, refs: refs.map((s) => ({ ref: s.ref, nom: s.nom, prix_ht: s.prix_ht })) }); setView('create'); }} style={{ padding: '8px 14px', fontSize: 13 }}>
+                        <Button key={t} onClick={() => { setCreatePrefill({ type: t, refs: refs.map((s) => ({ ref: s.ref, nom: s.nom, prix_ht: s.prix_ht, refDisplay: s.refDisplay })) }); setView('create'); }} style={{ padding: '8px 14px', fontSize: 13 }}>
                           {t === 'cable' ? '🔌' : '📦'} Préparer la commande ({refs.length})
                         </Button>
                       );
@@ -265,10 +289,10 @@ export default function Commandes() {
                         return (
                           <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 16px', borderTop: i === 0 ? 'none' : '1px solid var(--line-2)' }}>
                             <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={l.nom || l.ref}>
-                                {l.nom || <span className="mono">{l.ref}</span>}
+                              <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={l.nom || refLabel(l.ref)}>
+                                {l.nom || <span className="mono">{refLabel(l.ref)}</span>}
                               </div>
-                              {l.nom && <div className="mono" style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600, marginTop: 1 }}>{l.ref}</div>}
+                              {l.nom && refLabel(l.ref) && <div className="mono" style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600, marginTop: 1 }}>{refLabel(l.ref)}</div>}
                             </div>
                             {/* Quantité reçue / commandée */}
                             <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -334,11 +358,11 @@ export default function Commandes() {
                 <div key={l.id} style={card}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 14 }}>
-                      {l.nom || <span className="mono">{l.ref}</span>}
+                      {l.nom || <span className="mono">{refLabel(l.ref)}</span>}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600, marginTop: 2, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {l.nom && <span className="mono">{l.ref}</span>}
-                      {l.nom && <span>·</span>}
+                      {l.nom && refLabel(l.ref) && <span className="mono">{refLabel(l.ref)}</span>}
+                      {l.nom && refLabel(l.ref) && <span>·</span>}
                       <span>Reçu {l.qty_recue} / {l.qty_commandee}</span>
                       {l.prix_ht > 0 && <span>· {fmtPrice(l.prix_ht)}{selected.type === 'cable' ? '/m' : '/u'}</span>}
                     </div>
@@ -452,11 +476,11 @@ function ReceptionForm({ commande, userId, onCancel, onDone, toast }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 14 }}>
-                      {r.nom || <span className="mono">{r.ref}</span>}
+                      {r.nom || <span className="mono">{refLabel(r.ref)}</span>}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600, marginTop: 2, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {r.nom && <span className="mono">{r.ref}</span>}
-                      {r.nom && <span>·</span>}
+                      {r.nom && refLabel(r.ref) && <span className="mono">{refLabel(r.ref)}</span>}
+                      {r.nom && refLabel(r.ref) && <span>·</span>}
                       <span>Reste à recevoir : {r.reste} {unite}</span>
                     </div>
                   </div>
@@ -581,12 +605,12 @@ function CreateForm({ service, magasin, userId, initialType = 'conso', prefillRe
       .filter((r) => r.ref != null && r.ref !== '')
       .map((r) => {
         const a = available.find((x) => x.ref === r.ref);
-        return { ref: r.ref, nom: a?.nom ?? r.nom ?? r.ref, prix_ht: a?.prix_ht ?? r.prix_ht ?? 0, qty_commandee: '' };
+        return { ref: r.ref, nom: a?.nom ?? r.nom ?? null, prix_ht: a?.prix_ht ?? r.prix_ht ?? 0, refDisplay: a?.refDisplay ?? r.refDisplay ?? null, qty_commandee: '' };
       });
     if (toAdd.length) { setLignes(toAdd); prefillDone.current = true; }
   }, [available, prefillRefs]);
 
-  function addLigne(ref, nom, prix_ht) { if (lignes.some((l) => l.ref === ref)) return; setLignes((l) => [...l, { ref, nom, prix_ht: prix_ht || 0, qty_commandee: '' }]); }
+  function addLigne(ref, nom, prix_ht, refDisplay) { if (lignes.some((l) => l.ref === ref)) return; setLignes((l) => [...l, { ref, nom, prix_ht: prix_ht || 0, refDisplay: refDisplay ?? ref, qty_commandee: '' }]); }
   function setQty(ref, qty) { setLignes((l) => l.map((x) => (x.ref === ref ? { ...x, qty_commandee: qty === '' ? '' : Math.max(1, parseInt(qty) || 1) } : x))); }
   function removeLigne(ref) { setLignes((l) => l.filter((x) => x.ref !== ref)); }
 
@@ -608,7 +632,7 @@ function CreateForm({ service, magasin, userId, initialType = 'conso', prefillRe
     if (type === 'cable' && catFilter !== 'all' && a.categorie !== catFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase().trim();
-      const text = `${a.ref || ''} ${a.nom || ''}`.toLowerCase();
+      const text = `${refLabel(a.refDisplay ?? a.ref)} ${a.nom || ''}`.toLowerCase();
       if (!text.includes(q)) return false;
     }
     return true;
@@ -658,9 +682,9 @@ function CreateForm({ service, magasin, userId, initialType = 'conso', prefillRe
                 return (
                   <div key={l.ref} style={card}>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 14 }}>{l.nom}</div>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>{l.nom || refLabel(l.refDisplay ?? l.ref)}</div>
                       <div className="mono" style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600 }}>
-                        {l.ref}{l.prix_ht > 0 && ` · ${fmtPrice(l.prix_ht)}${type === 'cable' ? '/m' : '/u'}`}
+                        {refLabel(l.refDisplay ?? l.ref)}{refLabel(l.refDisplay ?? l.ref) && l.prix_ht > 0 ? ' · ' : ''}{l.prix_ht > 0 && `${fmtPrice(l.prix_ht)}${type === 'cable' ? '/m' : '/u'}`}
                       </div>
                     </div>
                     <input type="number" min="1" placeholder="Qté" value={l.qty_commandee} onChange={(e) => setQty(l.ref, e.target.value)} style={{ width: 70, padding: '8px', border: `1.5px solid ${l.qty_commandee ? 'var(--line)' : 'var(--orange)'}`, borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontWeight: 700, textAlign: 'center' }} />
@@ -742,11 +766,11 @@ function CreateForm({ service, magasin, userId, initialType = 'conso', prefillRe
           {notAdded.length === 0 ? <p style={{ fontSize: 13, color: 'var(--ink-4)', fontWeight: 600 }}>Tous les articles sont ajoutés (ou aucun dans ce périmètre).</p> : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {notAdded.map((a) => (
-                <button key={a.ref} onClick={() => addLigne(a.ref, a.nom, a.prix_ht)} style={{ ...card, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', width: '100%' }}>
+                <button key={a.ref} onClick={() => addLigne(a.ref, a.nom, a.prix_ht, a.refDisplay)} style={{ ...card, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', width: '100%' }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>{a.nom}</div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>{a.nom || refLabel(a.refDisplay ?? a.ref)}</div>
                     <div className="mono" style={{ fontSize: 12, color: 'var(--ink-4)', fontWeight: 600 }}>
-                      {a.ref}{a.prix_ht > 0 && ` · ${fmtPrice(a.prix_ht)}${type === 'cable' ? '/m' : '/u'}`}
+                      {refLabel(a.refDisplay ?? a.ref)}{refLabel(a.refDisplay ?? a.ref) && a.prix_ht > 0 ? ' · ' : ''}{a.prix_ht > 0 && `${fmtPrice(a.prix_ht)}${type === 'cable' ? '/m' : '/u'}`}
                     </div>
                   </div>
                   <span style={{ color: 'var(--orange)', fontWeight: 800 }}>+ Ajouter</span>

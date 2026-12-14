@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { Html5Qrcode } from 'html5-qrcode';
 import Layout from '../components/Layout';
 import { useStock } from '../hooks/useStock';
 import { useToast } from '../contexts/ToastContext';
@@ -36,7 +37,10 @@ export default function Sortie() {
   useEffect(() => { loadPaniers(); }, [loadPaniers]);
 
   // Sélecteur de touret (quand on clique sur un câble)
-  const [touretPicker, setTouretPicker] = useState(null); // {item, tourets, loading}
+  const [touretPicker, setTouretPicker] = useState(null); // {item, tourets, loading, preselectRef}
+
+  // Scanner code-barres / QR
+  const [scanOpen, setScanOpen] = useState(false);
 
   // Normaliser la catégorie pour comparaisons robustes
   const norm = (s) => String(s || '').toLowerCase().trim();
@@ -84,21 +88,63 @@ export default function Sortie() {
     if (item.type === 'conso') {
       addConsoToCart(item);
     } else {
-      // Câble : ouvrir le sélecteur de touret (utilise l'ID qui est toujours présent)
-      setTouretPicker({ item, tourets: [], loading: true });
-      const res = await fetchTouretsForRef(item.id, item.service_id, magasin);
-      if (!res.ok) {
-        toast(res.error, 'error');
-        setTouretPicker(null);
-        return;
-      }
-      if (res.tourets.length === 0) {
-        toast('Aucun touret disponible avec du stock', 'error');
-        setTouretPicker(null);
-        return;
-      }
-      setTouretPicker({ item, tourets: res.tourets, loading: false });
+      await openCablePicker(item);
     }
+  }
+
+  // Ouvre le sélecteur de touret pour un câble, avec présélection éventuelle (scan d'un n° de touret)
+  async function openCablePicker(item, preselectRef = null) {
+    setTouretPicker({ item, tourets: [], loading: true, preselectRef });
+    const res = await fetchTouretsForRef(item.id, item.service_id, magasin);
+    if (!res.ok) {
+      toast(res.error, 'error');
+      setTouretPicker(null);
+      return;
+    }
+    if (res.tourets.length === 0) {
+      toast('Aucun touret disponible avec du stock', 'error');
+      setTouretPicker(null);
+      return;
+    }
+    setTouretPicker({ item, tourets: res.tourets, loading: false, preselectRef });
+  }
+
+  // Traitement d'un code scanné (code-barres consommable, EAN câble, ou n° de touret)
+  function handleScanResult(raw) {
+    setScanOpen(false);
+    const code = String(raw || '').trim();
+    if (!code) return;
+    const lc = code.toLowerCase();
+    const actifs = items.filter((it) => it.actif);
+
+    // 1) Le code correspond-il exactement à un n° de touret ? → ouvrir le picker sur ce touret
+    for (const it of actifs) {
+      if (it.type === 'cable' && Array.isArray(it.tourets)) {
+        const t = it.tourets.find((tt) => String(tt.ref_touret || '').toLowerCase() === lc);
+        if (t) {
+          setSearch(code);
+          if (it.qty <= 0) { toast('Câble en rupture de stock', 'error'); return; }
+          openCablePicker(it, t.ref_touret);
+          return;
+        }
+      }
+    }
+
+    // 2) Correspondance exacte sur la référence de l'article
+    const exact = actifs.filter((it) => String(it.ref || '').toLowerCase() === lc);
+    setSearch(code);
+    if (exact.length === 1) {
+      const it = exact[0];
+      if (it.qty <= 0) { toast('Article en rupture de stock', 'error'); return; }
+      if (it.type === 'conso') { addConsoToCart(it); toast(`✓ ${it.nom} ajouté au panier`, 'success'); }
+      else { openCablePicker(it); }
+      return;
+    }
+
+    // 3) Sinon : on a rempli la recherche, on laisse l'utilisateur choisir
+    const approx = actifs.filter((it) => `${it.ref || ''} ${it.nom || ''}`.toLowerCase().includes(lc));
+    if (approx.length === 0) toast(`Aucun article pour « ${code} »`, 'error');
+    else toast(`${approx.length} résultat${approx.length > 1 ? 's' : ''} — affinez ou choisissez`, 'info');
   }
 
   function addConsoToCart(item) {
@@ -271,12 +317,21 @@ export default function Sortie() {
           </div>
         )}
 
-        <input
-          placeholder="🔍 Rechercher par référence, nom ou n° de touret..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ width: '100%', padding: '12px 16px', border: '1.5px solid var(--line)', borderRadius: '100px', fontFamily: 'inherit', fontSize: 14, fontWeight: 600, outline: 'none', marginBottom: 12 }}
-        />
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <input
+            placeholder="🔍 Rechercher par référence, nom ou n° de touret..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ flex: 1, minWidth: 0, padding: '12px 16px', border: '1.5px solid var(--line)', borderRadius: '100px', fontFamily: 'inherit', fontSize: 14, fontWeight: 600, outline: 'none' }}
+          />
+          <button
+            onClick={() => setScanOpen(true)}
+            title="Scanner un code-barres ou QR"
+            style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '0 16px', background: 'var(--ink)', color: 'white', border: 'none', borderRadius: '100px', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}
+          >
+            📷 Scanner
+          </button>
+        </div>
 
         {/* Filtres par catégorie */}
         <div style={{ display: 'flex', gap: 6, marginBottom: 16, overflowX: 'auto' }} className="no-scrollbar">
@@ -424,12 +479,21 @@ export default function Sortie() {
         )}
       </div>
 
+      {/* Scanner code-barres / QR */}
+      {scanOpen && (
+        <ScannerModal
+          onClose={() => setScanOpen(false)}
+          onDetected={handleScanResult}
+        />
+      )}
+
       {/* Sélecteur de touret */}
       {touretPicker && (
         <TouretPicker
           item={touretPicker.item}
           tourets={touretPicker.tourets}
           loading={touretPicker.loading}
+          preselectRef={touretPicker.preselectRef}
           onClose={() => setTouretPicker(null)}
           onAdd={(touret, qty) => addCableToCart(touretPicker.item, touret, qty)}
         />
@@ -469,10 +533,17 @@ export default function Sortie() {
 }
 
 // ===== TOURET PICKER =====
-function TouretPicker({ item, tourets, loading, onClose, onAdd }) {
+function TouretPicker({ item, tourets, loading, preselectRef, onClose, onAdd }) {
   const [selectedId, setSelectedId] = useState(null);
   const [qty, setQty] = useState('');
   const [mode, setMode] = useState('pris'); // 'pris' | 'restant'
+
+  // Présélection quand on arrive depuis un scan de n° de touret
+  useEffect(() => {
+    if (!preselectRef || selectedId) return;
+    const t = tourets.find((x) => String(x.ref_touret || '').toLowerCase() === String(preselectRef).toLowerCase());
+    if (t) setSelectedId(t.id);
+  }, [preselectRef, tourets, selectedId]);
 
   const selected = tourets.find((t) => t.id === selectedId);
 
@@ -704,6 +775,69 @@ function CartModal({ cart, note, setNote, onClose, onSetQty, onRemove, onClear, 
           <Button onClick={onValidate} disabled={validating || cart.length === 0} style={{ flex: 2 }}>
             {validating ? 'Validation...' : `✓ Valider la sortie`}
           </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ===== SCANNER CODE-BARRES / QR =====
+function cameraErrMessage(e) {
+  const name = e?.name || '';
+  if (name === 'NotAllowedError' || /permission|denied/i.test(String(e?.message || e))) return 'Accès caméra refusé. Autorisez la caméra dans votre navigateur, puis réessayez.';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Aucune caméra détectée. Le scan fonctionne surtout sur mobile.';
+  return 'Impossible de démarrer la caméra. Le scan nécessite un accès caméra (mobile, en HTTPS).';
+}
+
+function ScannerModal({ onClose, onDetected }) {
+  const [err, setErr] = useState('');
+  const [starting, setStarting] = useState(true);
+  const scannerRef = useRef(null);
+  const handledRef = useRef(false);
+  const regionId = 'sortie-scanner-region';
+
+  useEffect(() => {
+    let cancelled = false;
+    const scanner = new Html5Qrcode(regionId, { verbose: false });
+    scannerRef.current = scanner;
+
+    const onScan = (decodedText) => {
+      if (handledRef.current) return;
+      handledRef.current = true;
+      scanner.stop().then(() => scanner.clear()).catch(() => {}).finally(() => onDetected(decodedText));
+    };
+
+    scanner
+      .start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, onScan, () => {})
+      .then(() => { if (!cancelled) setStarting(false); })
+      .catch((e) => { if (!cancelled) { setStarting(false); setErr(cameraErrMessage(e)); } });
+
+    return () => {
+      cancelled = true;
+      const s = scannerRef.current;
+      if (!s) return;
+      try {
+        if (s.getState && s.getState() === 2) { s.stop().then(() => s.clear()).catch(() => {}); }
+        else if (s.clear) { s.clear(); }
+      } catch { /* ignore */ }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 120, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: 'white', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: 420, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ padding: '16px 18px', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ fontSize: 17, fontWeight: 800 }}>📷 Scanner un code</div>
+          <button onClick={onClose} style={{ width: 34, height: 34, borderRadius: '100px', background: 'var(--bg)', border: 'none', cursor: 'pointer', fontSize: 18, fontWeight: 800 }}>×</button>
+        </div>
+        <div style={{ padding: 16 }}>
+          <div id={regionId} style={{ width: '100%', borderRadius: 'var(--radius)', overflow: 'hidden', background: '#000', minHeight: 240 }} />
+          {starting && !err && <div style={{ textAlign: 'center', color: 'var(--ink-3)', fontSize: 13, fontWeight: 600, marginTop: 10 }}>Démarrage de la caméra…</div>}
+          {err ? (
+            <div style={{ marginTop: 12, padding: '10px 14px', background: 'var(--red-light)', color: 'var(--red)', borderRadius: 'var(--radius)', fontSize: 13, fontWeight: 600 }}>{err}</div>
+          ) : (
+            <div style={{ textAlign: 'center', color: 'var(--ink-4)', fontSize: 12, fontWeight: 600, marginTop: 10 }}>Visez un code-barres, un EAN ou un QR de touret.</div>
+          )}
         </div>
       </div>
     </div>
