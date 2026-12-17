@@ -327,10 +327,19 @@ export default function Sortie() {
           <button
             onClick={() => setScanOpen(true)}
             title="Scanner un code-barres ou QR"
-            style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '0 16px', background: 'var(--ink)', color: 'white', border: 'none', borderRadius: '100px', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}
+            aria-label="Scanner un code-barres ou QR"
+            style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '0 18px', minWidth: 48, background: 'var(--orange)', color: 'white', border: 'none', borderRadius: '100px', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}
           >
-            📷 Scanner
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <path d="M3 9V7a2 2 0 0 1 2-2h2" />
+              <path d="M17 5h2a2 2 0 0 1 2 2v2" />
+              <path d="M21 15v2a2 2 0 0 1-2 2h-2" />
+              <path d="M7 19H5a2 2 0 0 1-2-2v-2" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+            </svg>
+            <span className="scan-label">Scanner</span>
           </button>
+          <style>{`@media (max-width: 420px){ .scan-label { display: none; } }`}</style>
         </div>
 
         {/* Filtres par catégorie */}

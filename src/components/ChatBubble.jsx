@@ -80,10 +80,11 @@ export default function ChatBubble() {
       {/* Panneau */}
       {open && (
         <div className="chat-panel" style={{
-          position: 'fixed', right: 18, bottom: 206, zIndex: 80,
-          width: 'min(360px, calc(100vw - 32px))', height: 'min(520px, 70vh)',
-          background: 'white', border: '1.5px solid var(--line)', borderRadius: 'var(--radius-lg)',
-          boxShadow: '0 12px 40px rgba(0,0,0,0.18)', display: 'flex', flexDirection: 'column', overflow: 'hidden',
+          // Mobile : feuille ancrée haut + bas (jamais coupée) ; PC : petite carte flottante (via media query)
+          position: 'fixed', top: 46, left: 0, right: 0, bottom: 0, zIndex: 80,
+          background: 'white', border: 'none',
+          borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
+          boxShadow: '0 -8px 40px rgba(0,0,0,0.22)', display: 'flex', flexDirection: 'column', overflow: 'hidden',
         }}>
           {/* En-tête */}
           <div style={{ background: 'var(--orange)', color: 'white', padding: '14px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -125,7 +126,7 @@ export default function ChatBubble() {
 
           {/* Saisie */}
           {magasin && (
-            <div style={{ borderTop: '1px solid var(--line)', padding: 10, display: 'flex', gap: 8, alignItems: 'flex-end', background: 'white' }}>
+            <div style={{ borderTop: '1px solid var(--line)', padding: 10, paddingBottom: 'max(10px, env(safe-area-inset-bottom))', display: 'flex', gap: 8, alignItems: 'flex-end', background: 'white' }}>
               <textarea
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
@@ -144,7 +145,7 @@ export default function ChatBubble() {
       <button
         onClick={() => setOpen((o) => !o)}
         title="Contacter l'administrateur"
-        className="chat-fab"
+        className={open ? 'chat-fab is-open' : 'chat-fab'}
         style={{
           position: 'fixed', right: 18, bottom: 140, zIndex: 81,
           width: 56, height: 56, borderRadius: '100px',
@@ -162,9 +163,19 @@ export default function ChatBubble() {
       </button>
 
       <style>{`
+        /* Mobile : quand la feuille est ouverte, on masque le bouton flottant (la feuille a sa propre croix) */
+        .chat-fab.is-open { display: none; }
         @media (min-width: 1200px) {
           .chat-fab { bottom: 90px !important; }
-          .chat-panel { bottom: 156px !important; }
+          .chat-fab.is-open { display: flex !important; }
+          .chat-panel {
+            top: auto !important; left: auto !important;
+            right: 18px !important; bottom: 156px !important;
+            width: 360px !important; height: min(520px, 70vh) !important;
+            border: 1.5px solid var(--line) !important;
+            border-radius: var(--radius-lg) !important;
+            box-shadow: 0 12px 40px rgba(0,0,0,0.18) !important;
+          }
         }
       `}</style>
     </>
